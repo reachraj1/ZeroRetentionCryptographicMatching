@@ -32,18 +32,18 @@ def encode(kind, parts):
         out += struct.pack("<H", len(p)) + p
     return out
 
-def make_clues(name, phones, addresses, kinds, typo=True):
+def make_clues(name, phones, addresses):
     """Returns {clue bytes: kind}. A clue with any empty part is skipped."""
     f, l, sx = name["first"], name["last"], soundex(name["last"])
     out = {}
     def add(kind, *parts):
-        if kind in kinds and all(parts): out[encode(kind, parts)] = kind
+        if all(parts): out[encode(kind, parts)] = kind
     for p in phones:
-        add(1, p, f); add(2, p, sx, f[:1]); add(3, f, l, p[-4:]); add(7, p)
+        add(1, p, f); add(2, p, sx, f[:1]); add(3, f, l, p[-4:])
     for a in addresses:
         h, s, z = a["house"], a["street"], a["zip5"]
         add(4, f, l, h, z); add(5, f, sx, h, s); add(6, f[:1], sx, h, z)
-        if typo and f and l and s and z:
+        if f and l and s and z:
             v = smallest(pairs("f", f) + pairs("l", l) + pairs("a", h + s) + pairs("z", z), TYPO_SEEDS)
             for b in range(16):
                 out[encode(32 + b, [v[5*b:5*b+5].astype("<u8").tobytes()])] = 32 + b

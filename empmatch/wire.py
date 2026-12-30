@@ -9,7 +9,7 @@ import requests
 from nacl import bindings as nb
 from nacl.exceptions import CryptoError
 
-ROLES = ("hub", "operator", "company", "exchange")
+ROLES = ("hub", "company", "exchange")
 
 
 class WireError(Exception):
@@ -17,7 +17,7 @@ class WireError(Exception):
 
 
 class Unreachable(WireError):
-    """A server did not answer."""
+    """The hub did not answer."""
 
 
 # ---------- keys ----------
@@ -156,11 +156,11 @@ def call_text(method, path, body, when, nonce):
 
 
 class Api:
-    """Talks to one server. Every call is signed with the caller's key."""
+    """Talks to the hub. Every call is signed with the caller's key."""
 
-    def __init__(self, identity, network, server):
-        self.identity, self.server = identity, server
-        self.url = network[server]["url"].rstrip("/")
+    def __init__(self, identity, network):
+        self.identity = identity
+        self.url = network["hub"]["url"].rstrip("/")
         self.web = requests.Session()
 
     def call(self, method, path, body=b"", timeout=600):
@@ -173,7 +173,7 @@ class Api:
                 r = self.web.request(method, self.url + path, data=body, headers=headers, timeout=timeout)
             except (requests.ConnectionError, requests.Timeout):
                 if attempt == 5:
-                    raise Unreachable(f"Cannot reach the {self.server} at {self.url}. Is it running, and is its port open?")
+                    raise Unreachable(f"Cannot reach the hub at {self.url}. Is it running, and is its port open?")
                 time.sleep(min(2 ** attempt, 10))
                 continue
             return r
@@ -183,13 +183,13 @@ class Api:
         if r.status_code >= 400:
             try: code = r.json().get("detail", r.text)
             except ValueError: code = r.text[:200]
-            raise WireError(f"{self.server} refused {method} {path}: {code}")
+            raise WireError(f"The hub refused {method} {path}: {code}")
         return r.json()
 
     def put(self, run_id, kind, blob):
         r = self.call("PUT", f"/runs/{run_id}/{kind}", blob)
         if r.status_code >= 400:
-            raise WireError(f"{self.server} refused package {kind}: {r.text[:200]}")
+            raise WireError(f"The hub refused package {kind}: {r.text[:200]}")
 
     def get(self, run_id, kind):
         """The package, or None if it is not there yet."""
@@ -197,5 +197,5 @@ class Api:
         if r.status_code == 404:
             return None
         if r.status_code >= 400:
-            raise WireError(f"{self.server} refused to send {kind}: {r.text[:200]}")
+            raise WireError(f"The hub refused to send {kind}: {r.text[:200]}")
         return r.content

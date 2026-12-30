@@ -1,7 +1,7 @@
 """Curve work spread over every CPU core."""
 import multiprocessing as mp, os
 import rbcl
-from .curve import clue_code, scramble, to_point
+from .curve import scramble, to_point
 
 SMALL = 4_000
 
@@ -16,11 +16,6 @@ def _scramble(job):
     return [scramble(key, p) for p in points]
 
 
-def _codes(job):
-    run_id, inverse, points = job
-    return [clue_code(run_id, scramble(inverse, p)) for p in points]
-
-
 def _spread(work, fixed, items):
     cores = os.cpu_count() or 1
     if len(items) < SMALL or cores == 1:
@@ -33,8 +28,6 @@ def _spread(work, fixed, items):
 
 def scramble_clues(run_id, key, clues):  return _spread(_hash_scramble, (run_id, key), clues)
 def scramble_points(key, points):        return _spread(_scramble, (key,), points)
-def finish_codes(run_id, key, points):
-    return _spread(_codes, (run_id, rbcl.crypto_core_ristretto255_scalar_invert(key)), points)
 
 
 def check_points(points):

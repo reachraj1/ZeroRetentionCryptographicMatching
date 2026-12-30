@@ -9,7 +9,6 @@ from .settings import MAX_OWNERS
 NICKNAME_FILE = Path(__file__).with_name("nicknames.txt")
 NICKNAMES = n.load_nicknames(NICKNAME_FILE.read_text())
 NICKNAME_HASH = hashlib.sha256(NICKNAME_FILE.read_bytes()).hexdigest()
-CLUE_KINDS = {1: {1, 2, 3, 4, 5, 6}, 2: {3, 5, 6, 7}}
 shuffle = random.SystemRandom().shuffle
 
 
@@ -43,11 +42,11 @@ def load_people(path):
     return people
 
 
-def group_clues(people, option):
+def group_clues(people):
     """Distinct clues in random order: (clue list, owners of each, kind of each)."""
     owners, kinds = defaultdict(list), {}
     for i, p in enumerate(people):
-        for clue, kind in make_clues(p["name"], p["phones"], p["addresses"], CLUE_KINDS[option]).items():
+        for clue, kind in make_clues(p["name"], p["phones"], p["addresses"]).items():
             owners[clue].append(i)
             kinds[clue] = kind
     clues = [c for c, o in owners.items() if len(o) <= MAX_OWNERS]

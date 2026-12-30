@@ -4,10 +4,8 @@ data/
 demo/
 state/
 results*.csv
-mp-spdz/
 .venv/
 server.log
 server.pid
 __pycache__/
 .pytest_cache/
-mp-spdz-build.log
