@@ -15,6 +15,10 @@ From your own computer:
   python -m empmatch test                  full test with made-up people
   python -m empmatch test 500 20000        same, with 500 employees and 20,000 users
 
+With a screen for each side:
+  python -m empmatch demo                  hub and both dashboards on this machine, with made-up lists
+  python -m empmatch dashboard company     only one side, using the keys from setup (or: dashboard exchange)
+
 The two sides separately:
   python -m empmatch fake 200 3000         write made-up lists to demo/
   python -m empmatch exchange FILE         answer runs until you press Ctrl+C
@@ -24,20 +28,18 @@ The two sides separately:
 
 
 def setup(args):
-    from .wire import ROLES, new_identity, fingerprint
+    from .wire import new_network, fingerprint
     if len(args) != 1:
         raise SystemExit("Give the hub's address, or the word local.\n" + HELP)
     if Path("secrets").exists():
         raise SystemExit("The folder secrets already exists. Delete it and network.json first if you want new keys.")
     address = "127.0.0.1" if args[0] == "local" else args[0]
-    network = {}
+    privates, network = new_network(f"http://{address}:8000")
     Path("secrets").mkdir(mode=0o700)
-    for role in ROLES:
-        private, network[role] = new_identity(role)
+    for role, private in privates.items():
         path = Path("secrets") / f"{role}.json"
         path.write_text(json.dumps(private, indent=1))
         path.chmod(0o600)
-    network["hub"]["url"] = f"http://{address}:8000"
     Path("network.json").write_text(json.dumps(network, indent=1))
     print("Made network.json (public, copy it to the server) and these private keys:")
     print("  secrets/hub.json       copy to the server only")
@@ -50,9 +52,11 @@ def serve():
     import uvicorn
     from .server import build
     from .wire import load_network
-    port = int(load_network()["hub"]["url"].rsplit(":", 1)[1])
+    address, port = load_network()["hub"]["url"].removeprefix("http://").rsplit(":", 1)
     print(f"hub listening on port {port}", flush=True)
-    uvicorn.run(build("data/hub"), host="0.0.0.0", port=port, log_level="warning")
+    # a hub that only this machine uses should not be open to the network
+    host = "127.0.0.1" if address == "127.0.0.1" else "0.0.0.0"
+    uvicorn.run(build("data/hub"), host=host, port=int(port), log_level="warning")
 
 
 def ping():
@@ -80,7 +84,8 @@ def ping():
 
 def test(args):
     from . import fake, wire
-    from .client import Company, Exchange, resolve
+    from .client import Company, Exchange, resolve, save_results
+    from .people import load_people
     from .rules import unprotected_answer
     if len(args) not in (0, 2):
         raise SystemExit("Say test, or give both sizes: test 500 20000")
@@ -90,9 +95,9 @@ def test(args):
     print(f"Made up {employees:,} employees and {users:,} users. {len(truth)} people are on both lists.\n")
 
     network, problem = wire.load_network(), []
-    exchange = Exchange(wire.load_identity("exchange"), network, folder / "users.csv",
+    exchange = Exchange(wire.load_identity("exchange"), network, load_people(folder / "users.csv"),
                         lambda t: print("  exchange:", t, flush=True))
-    company = Company(wire.load_identity("company"), network, folder / "employees.csv",
+    company = Company(wire.load_identity("company"), network, load_people(folder / "employees.csv"),
                       lambda t: print("  company: ", t, flush=True))
     def answer():
         try: exchange.serve(runs=1)
@@ -103,6 +108,7 @@ def test(args):
 
     t0 = time.time()
     run_id, flags = company.start()
+    save_results("results.csv", run_id, flags)
     side.join(30)                               # the exchange writes its reference table last
     # only this test can look up references, because it plays both sides
     got = {(f["employee_id"], resolve(run_id, f["reference"])): f["level"] for f in flags}
@@ -129,27 +135,34 @@ def main():
         return print(HELP)
     name, rest = args[0], args[1:]
     from . import wire
+    from .people import FileProblem, load_people
     try:
         if name == "setup": setup(rest)
         elif name == "serve" and not rest: serve()
         elif name == "ping": sys.exit(0 if ping() else 1)
         elif name == "test": sys.exit(0 if test(rest) else 1)
+        elif name == "demo" and not rest:
+            from .dashboard.launch import demo
+            demo()
+        elif name == "dashboard" and rest in (["company"], ["exchange"]):
+            from .dashboard.launch import dashboard
+            dashboard(rest[0])
         elif name == "fake":
             from . import fake
             sizes = [int(x) for x in rest] or [200, 3000]
             print("Wrote employees.csv, users.csv and truth.csv to", fake.make("demo", *sizes))
         elif name == "exchange" and rest:
             from .client import Exchange
-            Exchange(wire.load_identity("exchange"), wire.load_network(), rest[0]).serve()
+            Exchange(wire.load_identity("exchange"), wire.load_network(), load_people(rest[0])).serve()
         elif name == "company" and len(rest) == 1:
-            from .client import Company
-            Company(wire.load_identity("company"), wire.load_network(), rest[0]).start()
+            from .client import Company, save_results
+            save_results("results.csv", *Company(wire.load_identity("company"), wire.load_network(), load_people(rest[0])).start())
             print("Wrote results.csv")
         elif name == "resolve" and len(rest) == 2:
             from .client import resolve
             print(resolve(*rest) or "That reference is not in this run")
         else: print(HELP); sys.exit(2)
-    except wire.WireError as e:
+    except (wire.WireError, FileProblem) as e:
         raise SystemExit(f"Stopped: {e}")
     except KeyboardInterrupt:
         print("\nStopped")

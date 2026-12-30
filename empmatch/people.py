@@ -1,5 +1,5 @@
 """Reads a data file, normalizes it and turns people into clues."""
-import csv, hashlib, random, secrets
+import csv, hashlib, io, random, secrets
 from collections import defaultdict
 from pathlib import Path
 from . import normalize as n
@@ -9,6 +9,7 @@ from .settings import MAX_OWNERS
 NICKNAME_FILE = Path(__file__).with_name("nicknames.txt")
 NICKNAMES = n.load_nicknames(NICKNAME_FILE.read_text())
 NICKNAME_HASH = hashlib.sha256(NICKNAME_FILE.read_bytes()).hexdigest()
+REQUIRED = ("record_id", "first_name", "last_name")
 shuffle = random.SystemRandom().shuffle
 
 
@@ -24,22 +25,36 @@ def normalize_person(row):
             "phones": phones, "addresses": addresses}
 
 
-def load_people(path):
-    people, rejected = [], 0
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            p = normalize_person(row)
-            if p["name"]["first"] and p["name"]["last"] and (p["phones"] or p["addresses"]):
-                people.append(p)
-            else:
-                rejected += 1
+class FileProblem(ValueError):
+    """A data file can't be used. The message says why."""
+
+
+def parse_people(data, name):
+    """Reads the bytes of a CSV file. `name` is only used in messages."""
+    try:
+        lines = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
+        missing = [c for c in REQUIRED if c not in (lines.fieldnames or [])]
+        if missing:
+            raise FileProblem(f"{name} has no column called {' or '.join(missing)}.")
+        everyone = [normalize_person(row) for row in lines]
+    except UnicodeDecodeError:
+        raise FileProblem(f"{name} can't be read as text. In Excel, save it as CSV UTF-8.")
+    except csv.Error as e:
+        raise FileProblem(f"{name} is not a valid CSV file: {e}")
+    people = [p for p in everyone if p["id"] and p["name"]["first"] and p["name"]["last"] and (p["phones"] or p["addresses"])]
+    rejected = len(everyone) - len(people)
     if not people:
-        raise SystemExit(f"No usable records in {path}")
-    if rejected > 0.05 * (rejected + len(people)):
-        raise SystemExit(f"{rejected} records in {path} have no usable name, phone or address. Fix the file first.")
-    if len({p["id"] for p in people}) != len(people):
-        raise SystemExit(f"{path} has a repeated record_id")
+        raise FileProblem(f"No usable records in {name}.")
+    if rejected > 0.05 * len(everyone):
+        raise FileProblem(f"{rejected} records in {name} have no usable record_id, name, phone or address. Fix the file first.")
+    ids = [p["id"] for p in everyone if p["id"]]
+    if len(set(ids)) != len(ids):
+        raise FileProblem(f"{name} has a repeated record_id.")
     return people
+
+
+def load_people(path):
+    return parse_people(Path(path).read_bytes(), path)
 
 
 def group_clues(people):

@@ -8,7 +8,7 @@ from nacl import bindings as nb
 from . import settings as s
 from .curve import new_key, padding_point
 from .parallel import check_points, scramble_clues, scramble_points
-from .people import NICKNAME_HASH, group_clues, load_people, new_references, round_up
+from .people import NICKNAME_HASH, group_clues, new_references, round_up
 from .rules import LIKELY, REVIEW, match_evidence, match_level
 from .wire import Api, WireError, lock, make_package, open_package, open_sealed, rows, seal_to, sign_json, check_json, unlock
 
@@ -21,11 +21,13 @@ def now(): return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 class Party:
     """Shared by both sides."""
     role = pad = None
+    run_id = None             # the run this side is working on
+    on_send = None            # called with (kind, data) after each file is sent
 
-    def __init__(self, identity, network, data_file, say=print, state_dir="state"):
+    def __init__(self, identity, network, people, say=print, state_dir="state"):
         self.identity, self.network, self.say = identity, network, say
         self.hub = Api(identity, network)
-        self.people = load_people(data_file)
+        self.people = people
         self.state = Path(state_dir) / self.role
         self.state.mkdir(parents=True, exist_ok=True)
 
@@ -48,6 +50,8 @@ class Party:
         box = reader_box or self.network[reader]["box"]
         self.hub.put(run["run_id"], kind,
                      make_package(self.identity, run["run_id"], kind, reader, box, size, data, notes))
+        if self.on_send:
+            self.on_send(kind, data)
 
     def wait(self, run, kind, secret=None, minutes=60):
         sender = s.KINDS[kind][0]
@@ -61,6 +65,9 @@ class Party:
             time.sleep(0.5)
         raise WireError(f"Gave up waiting for {kind}")
 
+    def cancel(self, run_id):
+        self.hub.json("POST", f"/runs/{run_id}/cancel")
+
     def stop_if_failed(self, run):
         info = self.hub.json("GET", f"/runs/{run['run_id']}")
         if info["state"] in ("FAILED", "REJECTED"):
@@ -70,8 +77,9 @@ class Party:
 class Company(Party):
     role, pad = "company", s.PAD_COMPANY
 
-    def start(self, results_file="results.csv"):
-        t0 = time.time()
+    def start(self):
+        """Asks for a run and waits for the matches."""
+        t0, self.run_id = time.time(), None
         result_public, result_secret = nb.crypto_box_keypair()
         run = sign_json(self.identity, "run", {
             "spec": "poc/1", "run_id": secrets.token_hex(16),
@@ -81,6 +89,7 @@ class Company(Party):
             "norm_version": s.NORM_VERSION, "nickname_sha256": NICKNAME_HASH,
             "result_key": result_public.hex(), "created_at": now()})
         self.hub.json("POST", "/runs", run)
+        self.run_id = run["run_id"]
         self.say(f"started run {run['run_id']}")
         while True:
             state = self.hub.json("GET", f"/runs/{run['run_id']}")["state"]
@@ -92,11 +101,6 @@ class Company(Party):
         flags = self.match(run, result_secret.hex())
         self.hub.json("POST", f"/runs/{run['run_id']}/done")
         flags.sort(key=lambda f: (f["level"] != LIKELY, f["employee_id"]))
-        with open(results_file, "w", newline="") as f:
-            w = csv.DictWriter(f, ["run_id", "employee_id", "level", "evidence", "reference", "matched_at"])
-            w.writeheader()
-            for flag in flags:
-                w.writerow({"run_id": run["run_id"], "matched_at": now(), **flag})
         self.say(f"found {sum(f['level'] == LIKELY for f in flags)} likely and "
                  f"{sum(f['level'] == REVIEW for f in flags)} to review, in {time.time() - t0:.0f} seconds")
         return run["run_id"], flags
@@ -158,19 +162,22 @@ class Exchange(Party):
                     done += 1
             time.sleep(0.5)
 
-    def answer(self, signed):
+    def answer(self, signed, refuse=None):
+        """Takes part in a run, or refuses it if a reason is given or the policy has one. Returns True if it took part."""
         run = check_json(self.network["company"], "run", signed)
-        reason = self.policy(run)
+        self.run_id, reason = run["run_id"], refuse or self.policy(run)
         decision = {"run_id": run["run_id"], "decision": "reject" if reason else "accept", "reason": reason,
                     "clue_count": self.padded_count, "decided_at": now()}
         self.hub.json("POST", f"/runs/{run['run_id']}/decision", sign_json(self.identity, "decision", decision))
         if reason:
-            return self.say(f"refused run {run['run_id']}: {reason}")
+            self.say(f"refused run {run['run_id']}: {reason}")
+            return False
         self.say(f"accepted run {run['run_id']}")
         refs = self.scramble_and_send(run)
         table = {r.hex(): p["id"] for r, p in zip(refs, self.people)}
         (self.state / f"{run['run_id']}.json").write_text(json.dumps(table))
         self.say("finished. The exchange is not told who matched.")
+        return True
 
     def scramble_and_send(self, run):
         raw = bytes.fromhex(run["run_id"])
@@ -190,6 +197,14 @@ class Exchange(Party):
         self.send(run, "B1", self.scramble_own(run, key), reader_box=run["result_key"])
         self.say(f"scrambled {total:,} clues and locked the references")
         return refs
+
+
+def save_results(path, run_id, flags):
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, ["run_id", "employee_id", "level", "evidence", "reference", "matched_at"])
+        w.writeheader()
+        for flag in flags:
+            w.writerow({"run_id": run_id, "matched_at": now(), **flag})
 
 
 def resolve(run_id, reference, state_dir="state"):

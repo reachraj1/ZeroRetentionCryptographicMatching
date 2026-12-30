@@ -1,0 +1,13 @@
+# Used by both dashboards. The launcher adds the port and each side's color.
+[server]
+headless = true
+address = "127.0.0.1"      # the page shows personal data and has no login, so only this machine can open it
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"

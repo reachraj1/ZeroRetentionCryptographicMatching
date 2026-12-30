@@ -29,6 +29,33 @@ python -m empmatch serve            # terminal 1
 python -m empmatch test             # terminal 2
 ```
 
+## Demo it with a screen for each side
+
+```bash
+pip install -r requirements-dashboard.txt
+python -m empmatch demo
+```
+
+This starts the hub and two dashboards on your machine, and opens both in your browser. Each dashboard is its own server, with its own key and its own list.
+
+| Dashboard | Address |
+|---|---|
+| Company | http://127.0.0.1:8501 |
+| Exchange | http://127.0.0.1:8502 |
+
+If a port is taken it uses the next free one and prints the address. Put the two windows side by side, then:
+
+1. **Both sides:** upload a list, or press **Use the made-up list**. The files to upload are `demo/employees.csv` and `demo/users.csv`.
+2. **Company:** press **Ask the exchange**.
+3. **Exchange:** press **Accept and match**. Nothing is compared before this.
+4. **Both sides:** watch **Where the data is**. It shows what each side and the hub hold, and which locks are on it.
+5. **Company:** the matches appear, with a download button.
+6. **Exchange:** paste a reference from the company's matches into **Look up a reference** to see which user it stands for.
+
+With the made-up lists the matching takes about half a minute. Press Ctrl+C to stop, which also deletes the demo's keys.
+
+To run one side against a hub that is already set up, use `python -m empmatch dashboard company` or `python -m empmatch dashboard exchange`. The dashboards have no login, so they only accept visits from the machine they run on.
+
 ## Deploy on a server
 
 You need one Ubuntu 24.04 server. Open port 8000 to your computer, and keep SSH open to yourself.
@@ -87,7 +114,7 @@ For a bigger test, give the sizes: `python -m empmatch test 1000 20000`
 
 Look in the `data` folder on the server after a run. You will find run records with counts and times, and no names, phones, addresses or IDs.
 
-Run the automated tests with `python -m pytest`. They cover the fixed values from the specs, a full run, tampering, forged keys, wrong roles and the small list rule.
+Run the automated tests with `python -m pytest`, after installing `requirements-dashboard.txt`. They cover the fixed values from the specs, a full run, tampering, forged keys, wrong roles, the small list rule, and a full match through both dashboards.
 
 ## Run the two sides separately
 
@@ -113,6 +140,7 @@ Your own CSV files need these columns: `record_id, first_name, last_name, phone_
 | `empmatch/server.py` | The hub |
 | `empmatch/rules.py` | The match rules |
 | `empmatch/wire.py` | Keys, signatures, sealed files and signed calls |
+| `empmatch/dashboard/` | The two dashboards: `launch.py` starts them, `desk.py` does the work behind a page, `page.py` draws it |
 | `empmatch/settings.py` | Limits, sizes and the list of files sent in a run |
 | `empmatch/fake.py` | Makes up test data |
 

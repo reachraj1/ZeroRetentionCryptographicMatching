@@ -153,9 +153,12 @@ def build(data_dir):
     def refuse(e): raise HTTPException(401 if str(e) == "BAD_SIGNATURE" else 422, str(e))
 
     def view(run, party):
-        out = {"run_id": run["request"]["run_id"], "state": run["state"], "error": run.get("error"),
-               "stats": run.get("stats")}
-        return {**out, "request": run["request"]} if party == "exchange" else out
+        run_id = run["request"]["run_id"]
+        out = {"run_id": run_id, "state": run["state"], "error": run.get("error"),
+               "packages": [k for k in s.KINDS if hub.file(run_id, k).exists()]}
+        if party == "exchange":                # it must not learn how much matched
+            return {**out, "request": run["request"]}
+        return {**out, "stats": run.get("stats")}
 
     def package(kind):
         if kind not in s.KINDS: raise HTTPException(403, "NOT_ALLOWED")
@@ -234,6 +237,18 @@ def build(data_dir):
                 if run["state"] != "RESULT_READY": raise HTTPException(409, "WRONG_STATE")
                 hub.delete_files(run_id)
                 hub.move(run, "DONE")
+            return {"ok": True}
+        return await thread(work)
+
+    @app.post("/runs/{run_id}/cancel")
+    async def cancel(run_id: str, request: Request):
+        """Either side can stop a run that hasn't finished."""
+        party, _ = await signed(request, "company", "exchange")
+
+        def work():
+            with hub.locks[run_id]:
+                if hub.load(run_id)["state"] in FINAL: raise HTTPException(409, "WRONG_STATE")
+                hub.fail(run_id, f"STOPPED_BY_{party.upper()}")
             return {"ok": True}
         return await thread(work)
 

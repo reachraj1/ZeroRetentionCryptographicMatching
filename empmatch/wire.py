@@ -30,6 +30,15 @@ def new_identity(role):
     return private, {"sign": sign_public.hex(), "box": box_public.hex()}
 
 
+def new_network(hub_url):
+    """Keys for every role: ({role: private}, the public network.json)."""
+    privates, network = {}, {}
+    for role in ROLES:
+        privates[role], network[role] = new_identity(role)
+    network["hub"]["url"] = hub_url
+    return privates, network
+
+
 def fingerprint(public):
     d = hashlib.sha256(bytes.fromhex(public["sign"]) + bytes.fromhex(public["box"])).hexdigest()[:32]
     return " ".join(d[i:i + 4] for i in range(0, 32, 4))
